@@ -2,196 +2,725 @@
 import streamlit as st
 import pandas as pd
 import joblib
+import matplotlib.pyplot as plt
+import plotly.graph_objects as go
 
 from src.url_features import extract_features
+from src.url_features_v2 import extract_additional_features
 
 
-# ---------------- PAGE CONFIGURATION ----------------
+# ==========================================================
+# PAGE CONFIGURATION
+# ==========================================================
 
 st.set_page_config(
-    page_title="PhishGuard AI",
+    page_title="PhishGuard AI | Cybersecurity",
     page_icon="🛡️",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
 
-# ---------------- LOAD FINAL WEIGHTED MODEL ----------------
+# ==========================================================
+# LOAD MODEL
+# ==========================================================
 
 @st.cache_resource
 def load_model():
-    return joblib.load("models/phishing_url_model_weighted.pkl")
+    return joblib.load(
+        "models/phishing_url_model_27_features_candidate.pkl"
+    )
 
 
 model = load_model()
 
 
-# ---------------- SESSION STATE ----------------
+# ==========================================================
+# SESSION STATE
+# ==========================================================
 
 if "scan_history" not in st.session_state:
     st.session_state.scan_history = []
 
+if "last_scan" not in st.session_state:
+    st.session_state.last_scan = None
 
-# ---------------- CUSTOM CSS ----------------
+
+# ==========================================================
+# CHART HELPER: AI VOTE DOUGHNUT
+# ==========================================================
+
+def show_vote_chart(votes):
+
+    labels = ["Potential Phishing", "Legitimate"]
+    values = [
+        votes["phishing"],
+        votes["legitimate"]
+    ]
+
+    fig, ax = plt.subplots(figsize=(5, 4))
+
+    fig.patch.set_alpha(0)
+    ax.set_facecolor("none")
+
+    ax.pie(
+        values,
+        labels=labels,
+        autopct="%1.1f%%",
+        startangle=90,
+        counterclock=False,
+        colors=["#ef4444", "#22c55e"],
+        wedgeprops={
+            "width": 0.38,
+            "edgecolor": "#101a2d",
+            "linewidth": 3
+        },
+        textprops={
+            "color": "white",
+            "fontsize": 10
+        }
+    )
+
+    ax.text(
+        0,
+        0,
+        "MODEL\nVOTES",
+        ha="center",
+        va="center",
+        color="white",
+        fontsize=12,
+        fontweight="bold"
+    )
+
+    ax.axis("equal")
+
+    st.pyplot(fig, clear_figure=True)
+    plt.close(fig)
+
+
+# ==========================================================
+# NEW CHART: INTERACTIVE URL STRUCTURE ANALYSIS
+# ==========================================================
+
+def show_url_structure_chart(features):
+
+    chart_features = [
+        {
+            "name": "URL Length",
+            "key": "URLLength",
+            "explanation": "Total number of characters in the URL."
+        },
+        {
+            "name": "Domain Length",
+            "key": "DomainLength",
+            "explanation": "Number of characters in the domain name."
+        },
+        {
+            "name": "Subdomain Length",
+            "key": "SubdomainLength",
+            "explanation": "Number of characters in the subdomain."
+        },
+        {
+            "name": "Path Length",
+            "key": "PathLength",
+            "explanation": "Number of characters in the URL path."
+        },
+        {
+            "name": "Domain Digits",
+            "key": "DomainDigitCount",
+            "explanation": "Number of numeric digits in the domain."
+        },
+        {
+            "name": "Domain Hyphens",
+            "key": "DomainHyphenCount",
+            "explanation": "Number of hyphens in the domain."
+        }
+    ]
+
+    names = []
+    values = []
+    explanations = []
+
+    for item in chart_features:
+
+        value = features.get(item["key"])
+
+        if value is None:
+            continue
+
+        names.append(item["name"])
+        values.append(float(value))
+        explanations.append(item["explanation"])
+
+    if not names:
+        st.warning("URL structure chart data is unavailable.")
+        return
+
+    fig = go.Figure()
+
+    fig.add_trace(
+        go.Scatter(
+            x=names,
+            y=values,
+            mode="lines+markers",
+            line=dict(
+                color="#22d3ee",
+                width=3,
+                shape="linear"
+            ),
+            marker=dict(
+                size=12,
+                color="#38bdf8",
+                line=dict(
+                    color="#ffffff",
+                    width=1.5
+                )
+            ),
+            customdata=explanations,
+            hovertemplate=(
+                "<b>%{x}</b><br>"
+                "Extracted value: <b>%{y}</b><br>"
+                "%{customdata}"
+                "<extra></extra>"
+            )
+        )
+    )
+
+    fig.update_layout(
+        title=dict(
+            text="URL Structure Analysis",
+            font=dict(
+                color="#e5edf9",
+                size=20
+            )
+        ),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(8,13,25,0)",
+        font=dict(
+            color="#cbd5e1",
+            family="Inter"
+        ),
+        height=390,
+        margin=dict(
+            l=35,
+            r=25,
+            t=65,
+            b=65
+        ),
+        xaxis=dict(
+            title="URL Features",
+            tickfont=dict(color="#e2e8f0"),
+            gridcolor="rgba(148,163,184,0.12)",
+            showgrid=False
+        ),
+        yaxis=dict(
+            title="Extracted Value (Counts)",
+            tickfont=dict(color="#e2e8f0"),
+            gridcolor="rgba(148,163,184,0.18)",
+            zerolinecolor="rgba(148,163,184,0.3)"
+        ),
+        hoverlabel=dict(
+            bgcolor="#101e32",
+            bordercolor="#22d3ee",
+            font=dict(
+                color="white",
+                size=13
+            )
+        ),
+        showlegend=False
+    )
+
+    st.plotly_chart(
+        fig,
+        width="stretch",
+        config={"displayModeBar": False}
+    )
+
+    st.caption(
+        "This chart displays actual URL characteristics extracted "
+        "during the scan. Different features represent different "
+        "measurements; the chart is not a phishing risk score."
+    )
+
+
+# ==========================================================
+# CUSTOM CSS
+# ==========================================================
 
 st.markdown("""
 <style>
 
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
 .stApp {
-    background-color: #0b1120;
-    color: #e2e8f0;
+    background:
+        radial-gradient(ellipse at 15% 0%, rgba(37,99,235,0.13), transparent 35%),
+        radial-gradient(ellipse at 90% 20%, rgba(6,182,212,0.08), transparent 30%),
+        #080d19;
+    color: #e5edf9;
+    font-family: 'Inter', sans-serif;
+}
+
+header[data-testid="stHeader"] {
+    background: rgba(8,13,25,0.85);
+}
+
+[data-testid="stSidebar"] {
+    background: #0b1425;
+    border-right: 1px solid #1e2d46;
+}
+
+[data-testid="stSidebar"] * {
+    color: #dbeafe;
 }
 
 h1, h2, h3 {
-    color: #60a5fa;
+    color: #e5edf9 !important;
+    font-weight: 800 !important;
 }
 
-div.stButton > button {
-    background-color: #2563eb;
+p, label {
+    color: #cbd5e1;
+}
+
+.brand {
+    font-size: 27px;
+    font-weight: 800;
+    color: #ffffff;
+    letter-spacing: -1px;
+}
+
+.brand span {
+    color: #38bdf8;
+}
+
+.brand-subtitle {
+    color: #94a3b8;
+    font-size: 11px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-top: 3px;
+}
+
+.hero {
+    background: linear-gradient(120deg, #101f39, #102b49);
+    border: 1px solid #24466a;
+    border-radius: 18px;
+    padding: 30px;
+    margin: 12px 0 25px 0;
+}
+
+.hero-label, .section-label {
+    color: #38bdf8;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+}
+
+.hero-title {
+    color: #ffffff;
+    font-size: 36px;
+    font-weight: 800;
+    margin: 10px 0;
+}
+
+.hero-description {
+    color: #b6c8dc;
+    font-size: 15px;
+    line-height: 1.7;
+}
+
+.info-card {
+    background: linear-gradient(145deg, #111e33, #0d1728);
+    border: 1px solid #21334d;
+    border-radius: 15px;
+    padding: 20px;
+    min-height: 115px;
+}
+
+.card-label {
+    color: #94a3b8;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.card-value {
+    color: #f1f5f9;
+    font-size: 25px;
+    font-weight: 800;
+    margin-top: 9px;
+}
+
+.card-note {
+    color: #64748b;
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.result-safe {
+    background: linear-gradient(120deg, #0b302b, #102d35);
+    border: 1px solid #16866d;
+    border-radius: 16px;
+    padding: 24px;
+}
+
+.result-danger {
+    background: linear-gradient(120deg, #39151e, #2a1829);
+    border: 1px solid #b44b5d;
+    border-radius: 16px;
+    padding: 24px;
+}
+
+.result-title {
+    font-size: 25px;
+    font-weight: 800;
+    color: #ffffff;
+}
+
+.result-description {
+    color: #cbd5e1;
+    font-size: 13px;
+    margin-top: 6px;
+}
+
+.stButton > button {
+    background: linear-gradient(90deg, #2563eb, #0891b2);
     color: white;
-    border-radius: 8px;
     border: none;
-    padding: 10px 25px;
-    font-weight: bold;
+    border-radius: 10px;
+    padding: 11px 22px;
+    font-weight: 700;
+    width: 100%;
 }
 
-div.stButton > button:hover {
-    background-color: #1d4ed8;
+.stButton > button:hover {
+    background: linear-gradient(90deg, #1d4ed8, #0e7490);
     color: white;
+    border: none;
+}
+
+.stTextInput input {
+    background: #0b1425 !important;
+    color: white !important;
+    border: 1px solid #334966 !important;
+    border-radius: 10px !important;
+}
+
+.stTextInput input:focus {
+    border-color: #38bdf8 !important;
+}
+
+[data-testid="stMetric"] {
+    background: #101b2e;
+    border: 1px solid #243852;
+    padding: 16px;
+    border-radius: 12px;
+}
+
+[data-testid="stMetricValue"] {
+    color: #38bdf8;
+}
+
+[data-testid="stExpander"] {
+    background: #101b2e;
+    border: 1px solid #243852;
+    border-radius: 12px;
+}
+
+hr {
+    border-color: #243852;
+}
+
+.footer {
+    text-align: center;
+    color: #64748b;
+    font-size: 12px;
+    padding: 20px 0;
 }
 
 </style>
 """, unsafe_allow_html=True)
 
 
-# ---------------- SIDEBAR ----------------
+# ==========================================================
+# SIDEBAR
+# ==========================================================
 
-st.sidebar.title("🛡️ PhishGuard AI")
+with st.sidebar:
 
-st.sidebar.write("AI-Powered Phishing Detection")
-
-page = st.sidebar.radio(
-    "Navigation",
-    ["Dashboard", "Scan History", "About Project"]
-)
-
-
-# ---------------- DASHBOARD ----------------
-
-if page == "Dashboard":
-
-    st.title("🛡️ PhishGuard AI")
-    st.write("AI-Powered Phishing URL Detection System")
+    st.markdown("""
+    <div style="padding:15px 0 25px 0;">
+        <div style="font-size:38px;">🛡️</div>
+        <div class="brand">PhishGuard<span> AI</span></div>
+        <div class="brand-subtitle">Intelligent URL Security</div>
+    </div>
+    """, unsafe_allow_html=True)
 
     st.markdown("---")
 
-    st.subheader("🔍 Website Security Scanner")
-
-    url = st.text_input(
-        "Enter a website URL",
-        placeholder="https://www.example.com"
+    page = st.radio(
+        "MAIN MENU",
+        [
+            "Dashboard",
+            "Scan History",
+            "About Project",
+            "Model Information"
+        ]
     )
 
-    scan_button = st.button("🚀 Scan URL")
+    st.markdown("---")
+
+    st.markdown("""
+    <div style="
+        background:#101e32;
+        border:1px solid #263b59;
+        border-radius:12px;
+        padding:15px;
+    ">
+        <div style="color:#38bdf8;font-weight:700;">
+            AI MODEL STATUS
+        </div>
+        <div style="color:#34d399;margin-top:8px;">
+            ● Model Loaded
+        </div>
+        <div style="color:#94a3b8;font-size:11px;margin-top:5px;">
+            27-feature Random Forest
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+# ==========================================================
+# DASHBOARD
+# ==========================================================
+
+if page == "Dashboard":
+
+    st.markdown("""
+    <div class="hero">
+        <div class="hero-label">AI-Powered Cybersecurity</div>
+        <div class="hero-title">Protect Yourself from Phishing</div>
+        <div class="hero-description">
+            Analyze suspicious website URLs using a machine learning
+            model trained to identify potentially malicious URL patterns.
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown(
+        '<div class="section-label">SECURITY SCANNER</div>',
+        unsafe_allow_html=True
+    )
+
+    st.subheader("Analyze a Website URL")
+
+    with st.container(border=True):
+
+        url = st.text_input(
+            "Website URL",
+            placeholder="https://www.example.com"
+        )
+
+        scan_button = st.button("🔍  Analyze Website URL")
 
     if scan_button:
 
         if not url.strip():
 
-            st.warning("Please enter a URL.")
+            st.warning("Please enter a website URL.")
 
         else:
 
             try:
 
-                # Extract URL features
-                features = extract_features(url)
+                with st.spinner("Analyzing URL with the AI model..."):
 
-                # Get exact feature names expected by the model
-                expected_features = list(model.feature_names_in_)
+                    original_features = extract_features(url)
 
-                # Check for missing feature names
-                missing_features = [
-                    feature for feature in expected_features
-                    if feature not in features
-                ]
+                    additional_features = extract_additional_features(url)
 
-                if missing_features:
-                    raise ValueError(
-                        f"Missing feature names: {missing_features}"
-                    )
-
-                # Build input in the exact model feature order
-                input_data = pd.DataFrame([
-                    {
-                        feature: features[feature]
-                        for feature in expected_features
+                    features = {
+                        **original_features,
+                        **additional_features
                     }
-                ])
 
-                # Check for missing feature values
-                if input_data.isnull().any().any():
+                    expected_features = list(model.feature_names_in_)
 
-                    missing_values = input_data.columns[
-                        input_data.isnull().any()
-                    ].tolist()
+                    if len(expected_features) != 27:
+                        raise ValueError(
+                            "The loaded model does not contain 27 features."
+                        )
 
-                    raise ValueError(
-                        f"Missing feature values: {missing_values}"
+                    missing_features = [
+                        feature for feature in expected_features
+                        if feature not in features
+                    ]
+
+                    if missing_features:
+                        raise ValueError(
+                            f"Missing features: {missing_features}"
+                        )
+
+                    input_data = pd.DataFrame([
+                        {
+                            feature: features[feature]
+                            for feature in expected_features
+                        }
+                    ])
+
+                    if input_data.isnull().any().any():
+                        raise ValueError(
+                            "Some extracted features contain missing values."
+                        )
+
+                    if not all(
+                        pd.api.types.is_numeric_dtype(dtype)
+                        for dtype in input_data.dtypes
+                    ):
+                        raise ValueError(
+                            "Some extracted features are not numeric."
+                        )
+
+                    prediction = model.predict(input_data)[0]
+
+                    probabilities = model.predict_proba(input_data)[0]
+
+                    classes = list(model.classes_)
+
+                    confidence = probabilities[
+                        classes.index(prediction)
+                    ]
+
+                    phishing_vote = probabilities[classes.index(0)]
+                    legitimate_vote = probabilities[classes.index(1)]
+
+                    if prediction == 0:
+                        result = "Potential Phishing"
+                        result_type = "phishing"
+                    else:
+                        result = "Legitimate"
+                        result_type = "legitimate"
+
+                    scan_record = {
+                        "URL": url,
+                        "Result": result,
+                        "Confidence": f"{confidence * 100:.2f}%",
+                        "Phishing Vote": f"{phishing_vote * 100:.2f}%",
+                        "Legitimate Vote": f"{legitimate_vote * 100:.2f}%"
+                    }
+
+                    st.session_state.scan_history.insert(
+                        0, scan_record
                     )
 
-                # Check that all values are numeric
-                if not all(
-                    pd.api.types.is_numeric_dtype(dtype)
-                    for dtype in input_data.dtypes
-                ):
-                    raise ValueError(
-                        "Some extracted features are not numeric."
-                    )
+                    st.session_state.last_scan = {
+                        **scan_record,
+                        "features": features,
+                        "votes": {
+                            "phishing": float(phishing_vote),
+                            "legitimate": float(legitimate_vote)
+                        }
+                    }
 
-                # Model prediction
-                prediction = model.predict(input_data)[0]
+                st.markdown("---")
 
-                probabilities = model.predict_proba(input_data)[0]
+                st.markdown(
+                    '<div class="section-label">ANALYSIS RESULT</div>',
+                    unsafe_allow_html=True
+                )
 
-                confidence = probabilities[
-                    list(model.classes_).index(prediction)
-                ]
+                if result_type == "legitimate":
 
-                # Determine result
-                if prediction == 0:
-
-                    result = "Potential Phishing"
-                    st.error("⚠️ Potential Phishing URL Detected!")
+                    st.markdown("""
+                    <div class="result-safe">
+                        <div style="font-size:34px;">🛡️</div>
+                        <div class="result-title">
+                            Legitimate Classification
+                        </div>
+                        <div class="result-description">
+                            The AI model classified this URL as legitimate
+                            based on its extracted characteristics.
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
 
                 else:
 
-                    result = "Legitimate"
-                    st.success("✅ URL Classified as Legitimate")
+                    st.markdown("""
+                    <div class="result-danger">
+                        <div style="font-size:34px;">⚠️</div>
+                        <div class="result-title">
+                            Potential Phishing Detected
+                        </div>
+                        <div class="result-description">
+                            The AI model identified characteristics
+                            associated with phishing URLs.
+                            Avoid entering sensitive information.
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
 
-                # Display model confidence
-                st.metric(
-                    "Model Vote Confidence",
-                    f"{confidence * 100:.2f}%"
-                )
+                st.write("")
+
+                col1, col2, col3 = st.columns(3)
+
+                with col1:
+                    st.metric(
+                        "Model Vote Confidence",
+                        f"{confidence * 100:.2f}%"
+                    )
+
+                with col2:
+                    st.metric("Features Analyzed", "27")
+
+                with col3:
+                    st.metric("ML Algorithm", "Random Forest")
 
                 st.caption(
-                    "This is a machine learning prediction, not a guarantee "
-                    "that the website is safe. Confidence is not a verified "
-                    "probability of website safety."
+                    "These percentages represent the Random Forest's "
+                    "class vote distribution, not verified probabilities "
+                    "of website safety."
                 )
 
-                # Save history
-                st.session_state.scan_history.insert(
-                    0,
-                    {
-                        "URL": url,
-                        "Result": result,
-                        "Confidence": f"{confidence * 100:.2f}%"
-                    }
-                )
+                # NEW INTERACTIVE URL STRUCTURE CHART
+                st.markdown("---")
+                show_url_structure_chart(features)
 
-                # Show extracted features
-                with st.expander("View Extracted URL Features"):
+                # INDIVIDUAL SCAN DOUGHNUT CHART
+                st.markdown("---")
+                st.subheader("AI Prediction Analysis")
+
+                chart_col, details_col = st.columns([1, 1])
+
+                with chart_col:
+                    show_vote_chart({
+                        "phishing": float(phishing_vote),
+                        "legitimate": float(legitimate_vote)
+                    })
+
+                with details_col:
+
+                    st.markdown("### Model Vote Distribution")
+
+                    st.metric(
+                        "Phishing Vote",
+                        f"{phishing_vote * 100:.2f}%"
+                    )
+
+                    st.metric(
+                        "Legitimate Vote",
+                        f"{legitimate_vote * 100:.2f}%"
+                    )
+
+                    st.caption(
+                        "The chart visualizes the model's votes for the "
+                        "two classes. It is not a website safety guarantee."
+                    )
+
+                with st.expander("🔬 View All 27 Extracted Features"):
 
                     feature_df = pd.DataFrame(
                         features.items(),
@@ -208,20 +737,138 @@ if page == "Dashboard":
 
                 st.error(f"Unable to scan URL: {e}")
 
+    st.markdown("---")
 
-# ---------------- SCAN HISTORY ----------------
+    st.markdown(
+        '<div class="section-label">MODEL OVERVIEW</div>',
+        unsafe_allow_html=True
+    )
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.markdown("""
+        <div class="info-card">
+            <div class="card-label">Machine Learning</div>
+            <div class="card-value">Random Forest</div>
+            <div class="card-note">Weighted classification model</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with col2:
+        st.markdown("""
+        <div class="info-card">
+            <div class="card-label">URL Features</div>
+            <div class="card-value">27 Features</div>
+            <div class="card-note">URL and domain characteristics</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with col3:
+        st.markdown("""
+        <div class="info-card">
+            <div class="card-label">Test Accuracy</div>
+            <div class="card-value">98.32%</div>
+            <div class="card-note">Held-out dataset evaluation</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+
+# ==========================================================
+# SCAN HISTORY
+# ==========================================================
 
 elif page == "Scan History":
 
-    st.title("📋 Scan History")
+    st.markdown("""
+    <div class="hero">
+        <div class="hero-label">Activity Monitoring</div>
+        <div class="hero-title">Scan History</div>
+        <div class="hero-description">
+            Review URLs analyzed during this application session.
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
 
-    st.write("Previously scanned URLs in this session.")
+    history = st.session_state.scan_history
 
-    if st.session_state.scan_history:
+    total_scans = len(history)
 
-        history_df = pd.DataFrame(
-            st.session_state.scan_history
-        )
+    phishing_count = sum(
+        1 for item in history
+        if item["Result"] == "Potential Phishing"
+    )
+
+    legitimate_count = sum(
+        1 for item in history
+        if item["Result"] == "Legitimate"
+    )
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.metric("Total Scans", total_scans)
+
+    with col2:
+        st.metric("Potential Phishing", phishing_count)
+
+    with col3:
+        st.metric("Legitimate", legitimate_count)
+
+    st.markdown("---")
+
+    if history:
+
+        distribution_df = pd.DataFrame({
+            "Result": ["Potential Phishing", "Legitimate"],
+            "Scans": [phishing_count, legitimate_count]
+        })
+
+        chart_col1, chart_col2 = st.columns(2)
+
+        with chart_col1:
+
+            st.subheader("Prediction Distribution")
+
+            fig, ax = plt.subplots(figsize=(5, 4))
+            fig.patch.set_alpha(0)
+            ax.set_facecolor("none")
+
+            values = [phishing_count, legitimate_count]
+            labels = ["Potential Phishing", "Legitimate"]
+
+            if sum(values) > 0:
+                ax.pie(
+                    values,
+                    labels=labels,
+                    autopct="%1.1f%%",
+                    startangle=90,
+                    colors=["#ef4444", "#22c55e"],
+                    wedgeprops={
+                        "width": 0.38,
+                        "edgecolor": "#101a2d",
+                        "linewidth": 3
+                    },
+                    textprops={"color": "white", "fontsize": 9}
+                )
+
+            ax.axis("equal")
+            st.pyplot(fig, clear_figure=True)
+            plt.close(fig)
+
+        with chart_col2:
+
+            st.subheader("Scan Count by Result")
+
+            st.bar_chart(
+                distribution_df.set_index("Result"),
+                height=300
+            )
+
+        st.markdown("---")
+        st.subheader("Recent Scans")
+
+        history_df = pd.DataFrame(history)
 
         st.dataframe(
             history_df,
@@ -229,47 +876,80 @@ elif page == "Scan History":
             hide_index=True
         )
 
-        if st.button("Clear Scan History"):
+        if st.button("🗑️ Clear Scan History"):
 
             st.session_state.scan_history = []
+            st.session_state.last_scan = None
             st.rerun()
 
     else:
 
-        st.info("No URLs have been scanned yet.")
+        st.info("No URLs have been scanned in this session yet.")
+
+        st.caption(
+            "Scan some URLs from the Dashboard to generate your charts."
+        )
 
 
-# ---------------- ABOUT PROJECT ----------------
+# ==========================================================
+# ABOUT PROJECT
+# ==========================================================
 
 elif page == "About Project":
 
-    st.title("ℹ️ About PhishGuard AI")
+    st.markdown("""
+    <div class="hero">
+        <div class="hero-label">Project Overview</div>
+        <div class="hero-title">About PhishGuard AI</div>
+        <div class="hero-description">
+            An academic Artificial Intelligence and Machine Learning
+            project focused on phishing URL detection.
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.subheader("Project Description")
 
     st.write("""
-    PhishGuard AI is a machine learning-based phishing URL
-    detection system developed using Python.
+    PhishGuard AI is an AI-powered phishing URL detection system.
+    It uses machine learning to analyze URL structure, domain
+    characteristics, suspicious keywords, brand-related terms,
+    and hosting platform indicators.
 
-    It analyzes URL characteristics and predicts whether a URL
-    is potentially phishing or legitimate.
+    A Weighted Random Forest Classifier uses these extracted
+    characteristics to classify a URL as potentially phishing
+    or legitimate.
     """)
 
     st.subheader("Technologies Used")
 
-    st.markdown("""
-    - Python
-    - Pandas
-    - Scikit-learn
-    - Random Forest Classifier
-    - Streamlit
-    - Joblib
-    """)
+    tech1, tech2, tech3 = st.columns(3)
 
-    st.subheader("Machine Learning Model")
+    with tech1:
+        st.markdown("""
+        <div class="info-card">
+            <div class="card-value">Python</div>
+            <div class="card-note">Core programming language</div>
+        </div>
+        """, unsafe_allow_html=True)
 
-    st.write("""
-    The system uses a Weighted Random Forest Classifier trained
-    using 19 features extracted directly from URLs.
-    """)
+    with tech2:
+        st.markdown("""
+        <div class="info-card">
+            <div class="card-value">Scikit-learn</div>
+            <div class="card-note">Machine learning library</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with tech3:
+        st.markdown("""
+        <div class="info-card">
+            <div class="card-value">Streamlit</div>
+            <div class="card-note">Application interface</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown("---")
 
     st.subheader("Datasets")
 
@@ -279,24 +959,211 @@ elif page == "About Project":
     - Phish360 Dataset
     """)
 
-    st.subheader("Project Purpose")
+    st.subheader("Project Objectives")
 
-    st.write("""
-    The purpose of this project is to demonstrate how machine
-    learning can help identify potentially suspicious URLs.
+    st.markdown("""
+    - Identify potentially phishing URLs using machine learning.
+    - Extract meaningful URL and domain features.
+    - Apply a Random Forest classification algorithm.
+    - Demonstrate how AI can support cybersecurity.
     """)
 
     st.info(
-        "PhishGuard AI provides automated predictions. "
-        "It does not guarantee that a website is safe or malicious."
+        "This is an academic machine learning demonstration. "
+        "It analyzes URL characteristics and does not inspect live "
+        "website content or guarantee website safety."
     )
 
 
-# ---------------- FOOTER ----------------
+# ==========================================================
+# MODEL INFORMATION
+# ==========================================================
+
+elif page == "Model Information":
+
+    st.markdown("""
+    <div class="hero">
+        <div class="hero-label">Artificial Intelligence / Machine Learning</div>
+        <div class="hero-title">Model Information</div>
+        <div class="hero-description">
+            Technical overview and evaluation results of the
+            PhishGuard AI classification model.
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.subheader("Model Architecture")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.markdown("""
+        <div class="info-card">
+            <div class="card-label">Algorithm</div>
+            <div class="card-value">Random Forest</div>
+            <div class="card-note">Ensemble learning classifier</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with col2:
+        st.markdown("""
+        <div class="info-card">
+            <div class="card-label">Input Features</div>
+            <div class="card-value">27</div>
+            <div class="card-note">19 original + 8 additional features</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown("---")
+
+    st.subheader("Model Evaluation")
+
+    st.caption(
+        "Results from the held-out test set containing 61,983 records."
+    )
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.metric("Accuracy", "98.32%")
+
+    with col2:
+        st.metric("False Positives", "659")
+
+    with col3:
+        st.metric("False Negatives", "383")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.metric("Phishing Precision", "98.06%")
+
+    with col2:
+        st.metric("Phishing Recall", "98.86%")
+
+    with col3:
+        st.metric("Legitimate Recall", "97.67%")
+
+    st.markdown("---")
+    st.subheader("Model Performance Comparison")
+
+    performance_df = pd.DataFrame({
+        "Metric": [
+            "Accuracy",
+            "Phishing Precision",
+            "Phishing Recall",
+            "Legitimate Recall"
+        ],
+        "Score (%)": [
+            98.32,
+            98.06,
+            98.86,
+            97.67
+        ]
+    })
+
+    st.bar_chart(
+        performance_df.set_index("Metric"),
+        height=350
+    )
+
+    st.caption(
+        "These scores represent evaluation on the held-out dataset, "
+        "not guaranteed real-world performance."
+    )
+
+    st.markdown("---")
+    st.subheader("Top 10 Important Features")
+
+    if hasattr(model, "feature_importances_"):
+
+        importance_df = pd.DataFrame({
+            "Feature": model.feature_names_in_,
+            "Importance": model.feature_importances_
+        })
+
+        importance_df = importance_df.sort_values(
+            by="Importance",
+            ascending=False
+        ).head(10)
+
+        importance_df = importance_df.sort_values(
+            by="Importance",
+            ascending=True
+        )
+
+        st.bar_chart(
+            importance_df.set_index("Feature"),
+            height=400
+        )
+
+        st.caption(
+            "Feature importance indicates the relative contribution "
+            "of each feature across the trained Random Forest. "
+            "It does not explain an individual prediction or establish "
+            "causation."
+        )
+
+    else:
+
+        st.info("Feature importance is unavailable for this model.")
+
+    st.markdown("---")
+
+    st.subheader("Feature Engineering")
+
+    st.write("""
+    The model uses 27 numerical features extracted from URLs.
+    These features describe URL structure, domain characteristics,
+    suspicious patterns, brand keywords, and hosting platforms.
+    """)
+
+    st.markdown("""
+    **Original 19 features**
+    - URL and domain length
+    - IP address and TLD characteristics
+    - Subdomain count
+    - Obfuscation indicators
+    - Letters, digits and special characters
+    - HTTPS indicator
+    - Domain name entropy
+
+    **Additional 8 features**
+    - Suspicious keyword indicator
+    - Brand keyword indicator
+    - Known hosting platform indicator
+    - Subdomain length
+    - Domain digit count
+    - Domain hyphen count
+    - Path length
+    - Query parameter indicator
+    """)
+
+    st.markdown("---")
+
+    st.subheader("Model Limitations")
+
+    st.warning("""
+    - Accuracy is based on the available held-out dataset.
+    - The model may produce false positives and false negatives.
+    - It does not inspect website content or redirects.
+    - It does not perform live domain reputation checks.
+    - It cannot guarantee that a website is safe.
+    """)
+
+
+# ==========================================================
+# FOOTER
+# ==========================================================
 
 st.markdown("---")
 
-st.caption(
-    "PhishGuard AI | AI-Powered Phishing Detection System | "
-    "Weighted Random Forest Classifier"
-)
+st.markdown("""
+<div class="footer">
+    🛡️ <b>PhishGuard AI</b><br>
+    AI-Powered Phishing URL Detection System<br>
+    <span style="color:#475569;">
+        Weighted Random Forest Classifier · 27 URL Features
+    </span>
+</div>
+""", unsafe_allow_html=True)
